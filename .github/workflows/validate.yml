@@ -6,6 +6,7 @@ name: Validate
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   workflow_dispatch:
@@ -23,6 +24,7 @@ concurrency:
 jobs:
   workflows:
     name: Lint Workflows
+    if: ${{ github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -59,3 +61,20 @@ jobs:
     uses: ./.github/workflows/image.yml
     with:
       working-directory: tests/portal
+
+  scripts:
+    name: Test Workflow Scripts
+    if: ${{ github.event.pull_request.draft != true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.3
+
+      - name: Run the tests
+        run: uv run --no-project --with pytest --with pyyaml pytest tests/workflows

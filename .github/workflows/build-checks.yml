@@ -18,9 +18,13 @@ on:
 permissions:
   contents: read
 
+# A draft pull request runs nothing. Callers add `ready_for_review` to their `pull_request`
+# types so that marking it ready starts the checks.
+
 jobs:
   platform:
     name: Platform
+    if: ${{ github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:

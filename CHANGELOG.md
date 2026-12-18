@@ -6,6 +6,25 @@ All notable changes to this repository are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `main-status.yml` opens one issue, "Tests failing on main", when the tests fail on a push to
+  `main`, rewrites it with the latest failing run, and closes it when they pass.
+- `fix-lockfile-conflicts.yml` merges `main` into open pull requests whose only conflicts are
+  `uv.lock` or `package-lock.json`, regenerating each lockfile.
+- `prepare-release.yml` collects changelog fragments from `changelog.d/` with scriv when there are
+  any, and keeps its earlier behaviour when there are none. `templates/scriv.toml` holds the
+  settings, and `unreleased-changes.yml` reports whether every waiting fragment is a fix.
+- Tests for the scripts embedded in the workflows, run by `validate.yml`.
+
+### Changed
+
+- A draft pull request runs no checks from `tests.yml`, `browser-tests.yml`, `build-checks.yml`
+  or `image.yml`. Portals add `ready_for_review` to their `pull_request` types.
+- `tests.yml` and `browser-tests.yml` start with a `Scope` job and skip the tests when only
+  documentation changed or the change is a release. `Tests` and `Browser tests` still report.
+- `auto-merge-dependabot.yml` cancels a superseded run on a pull request.
+
 ## [v0.1.1] - 2026-11-02
 
 ### Fixed
