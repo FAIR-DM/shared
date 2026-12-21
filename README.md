@@ -60,6 +60,9 @@ never `main`, and every workflow is proven on the example portal before it is re
 | `browser-tests.yml` | `Platform`, `Browser tests` | Installs Chromium in the same image and runs `pytest -m e2e` |
 | `build-checks.yml` | `Platform`, `Code Quality`, `Security Scan` | Runs `pre-commit run --all-files` in the development image. Runs bandit and pip-audit there and uploads their reports, failing only when a report is missing |
 | `image.yml` | `Platform`, `Build image` | Builds the root `Dockerfile` on the declared base image, starts it against PostGIS and Redis, and waits for a 200. On a release event it pushes the image to `ghcr.io/<owner>/<repository>` as the version and `latest` |
+| `main-status.yml` | | Opens, updates and closes the "Tests failing on main" issue |
+| `fix-lockfile-conflicts.yml` | | Merges `main` into pull requests whose only conflicts are lockfiles |
+| `unreleased-changes.yml` | | Reports whether every waiting changelog fragment is a fix |
 | `prepare-release.yml` | | Opens the release pull request for the next calendar version |
 | `tag-release.yml` | | Creates the tag and GitHub Release once a release pull request merges |
 
@@ -81,6 +84,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 jobs:
@@ -105,6 +109,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 jobs:
@@ -120,6 +125,7 @@ name: Image
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   release:
     types: [published]
   workflow_dispatch:
@@ -136,6 +142,61 @@ jobs:
 Leave out `paths` filters on `pull_request` for any check a ruleset requires. A check that does
 not run never reports, and the pull request cannot merge.
 
+### Draft pull requests and skipped tests
+
+A draft pull request runs no checks from these workflows. `ready_for_review` in the
+`pull_request` types, as above, starts them when the pull request is marked ready; without it
+the checks wait for the next push.
+
+`tests.yml` and `browser-tests.yml` start with a cheap `Scope` job that reads the diff. They skip
+the tests when every changed file is documentation (`docs/`, `*.md`, `*.rst`, `changelog.d/`,
+`.readthedocs.yaml`), or when the change is a release and nothing else: the version line in
+`pyproject.toml`, the project's own entry in `uv.lock`, `CHANGELOG.md` and `changelog.d/`. The
+same rule applies to a push to `main`, so merging a release pull request does not run the suite
+again. A skipped job reports success under its own name, so `Tests` and `Browser tests` stay the
+required checks. The workflows' `ran` output says whether the tests ran.
+
+### Failing tests on main
+
+`main-status.yml` keeps one open issue, "Tests failing on main", labelled `main-failing`. It is
+opened, or its body rewritten with the latest failing run, when the tests fail on a push to
+`main`, and closed when they pass again. A push that needed no tests leaves it alone. No comment
+is added per run.
+
+```yaml
+  report-main:
+    needs: call-tests
+    if: ${{ always() && github.event_name == 'push' }}
+    permissions:
+      issues: write
+    uses: FAIR-DM/shared/.github/workflows/main-status.yml@v0.2.0
+    with:
+      result: ${{ needs.call-tests.result }}
+      ran: ${{ needs.call-tests.outputs.ran }}
+```
+
+### Conflicting lockfiles
+
+`fix-lockfile-conflicts.yml` runs on a push to `main`. For each open pull request from a branch in
+the same repository that now conflicts with `main`, it merges `main` into the branch when the only
+conflicted files are `uv.lock` or `package-lock.json`. It takes `main`'s copy, regenerates it with
+`uv lock` or `npm install --package-lock-only`, and pushes the merge commit. Any other conflict,
+a fork and a Dependabot branch are left alone.
+
+```yaml
+  fix-lockfiles:
+    if: ${{ github.event_name == 'push' }}
+    permissions:
+      contents: write
+      pull-requests: read
+    uses: FAIR-DM/shared/.github/workflows/fix-lockfile-conflicts.yml@v0.2.0
+```
+
+It pushes with `GITHUB_TOKEN`, and GitHub starts no workflows for a push made with that token.
+The branch's checks do not run on the merge commit until someone pushes to it or closes and
+reopens the pull request.
+
+
 ## Releasing a portal
 
 Portals version by calendar: `<year>.<month>.<release>`, so the first release of October 2026 is
@@ -148,6 +209,25 @@ Portals version by calendar: `<year>.<month>.<release>`, so the first release of
    creates the `v<version>` tag and GitHub Release.
 3. The release event runs the image workflow, which pushes `ghcr.io/<owner>/<repository>:<version>`
    and `:latest`.
+
+### Changelog fragments
+
+A portal can keep its changelog entries as files in `changelog.d/` instead of editing
+`## [Unreleased]`, so two pull requests never conflict in `CHANGELOG.md`. Each change adds a
+fragment (`uvx scriv create`) with its entries under `### Added`, `### Changed`, `### Deprecated`,
+`### Removed`, `### Fixed` or `### Security`. **Prepare Release** collects them with
+[scriv](https://scriv.readthedocs.io/) into a `## [v<version>] - <date>` section under
+`## [Unreleased]`, and deletes them. A portal with no fragments keeps the earlier behaviour:
+whatever is under `## [Unreleased]` becomes the new section. A changelog with entries under
+`## [Unreleased]` and fragments at once stops the release, because the two would end up in
+separate sections.
+
+To create fragments locally, paste `templates/scriv.toml` into `pyproject.toml`. The release uses
+the same settings when a portal has none.
+
+`unreleased-changes.yml` answers whether the waiting fragments are all fixes. Its `only-fixes`
+output is `true` when there is at least one fragment and every entry is under `### Fixed` or
+`### Security`, which a scheduled patch release can check before it calls `prepare-release.yml`.
 
 Both release workflows need a `RELEASE_TOKEN` secret holding a token with read and write access to
 the repository's contents and pull requests. A pull request opened with the default

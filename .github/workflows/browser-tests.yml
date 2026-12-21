@@ -5,6 +5,13 @@ name: Browser tests
 # tests.yml. Call it only from a portal that has browser tests: with none, pytest selects nothing
 # and the check fails.
 
+# Drafts and changes that need no tests cost no test minutes. A first, cheap `scope` job reads the
+# diff and decides whether the suite runs: it does not for a draft pull request (callers add
+# `ready_for_review` to their `pull_request` types), when every changed file is documentation,
+# or when the change is a release and nothing else. A skipped job reports success under its own
+# name, so the required check `Browser tests` is unchanged. Do not add `paths:` filters to the
+# trigger: a workflow that never starts leaves its required checks pending.
+
 on:
   workflow_call:
     inputs:
@@ -12,6 +19,10 @@ on:
         description: The portal's directory within the repository. Portals leave it unset.
         type: string
         default: "."
+    outputs:
+      ran:
+        description: "'true' when the tests ran, 'false' when the change needed none"
+        value: ${{ jobs.scope.outputs.run-tests }}
     secrets:
       CODECOV_TOKEN:
         required: false
@@ -20,8 +31,153 @@ permissions:
   contents: read
 
 jobs:
+  scope:
+    name: Scope
+    if: ${{ github.event.pull_request.draft != true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run-tests: ${{ steps.scope.outputs.run-tests }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          # On a pull request this is the merge commit, whose two parents are the base and the head.
+          fetch-depth: 2
+
+      - name: Collect the diff
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          : > "$RUNNER_TEMP/changes.diff"
+          echo "usable=false" >> "$GITHUB_OUTPUT"
+          case "$EVENT" in
+            pull_request) base="HEAD^1" ;;
+            push)
+              # A new branch or a forced push has no base to compare with.
+              if [ -z "$BEFORE" ] || [ "${BEFORE//0/}" = "" ]; then exit 0; fi
+              if ! git fetch --no-tags --depth=1 --quiet origin "$BEFORE"; then exit 0; fi
+              base="$BEFORE"
+              ;;
+            *) exit 0 ;;
+          esac
+          git diff --no-renames --unified=1 "$base" HEAD > "$RUNNER_TEMP/changes.diff"
+          echo "usable=true" >> "$GITHUB_OUTPUT"
+
+      - name: Decide whether the tests run
+        id: scope
+        env:
+          USABLE: ${{ steps.diff.outputs.usable }}
+          WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        run: |
+          python3 - "$RUNNER_TEMP/changes.diff" <<'PY'
+          import os
+          import re
+          import sys
+          import tomllib
+
+          DOC_DIRS = ("docs/", "doc/", "changelog.d/", ".github/ISSUE_TEMPLATE/")
+          DOC_SUFFIXES = (".md", ".rst")
+          DOC_NAMES = {"LICENSE", "LICENSE.txt", "CODEOWNERS", ".readthedocs.yaml", ".readthedocs.yml"}
+          RELEASE_FILES = {"pyproject.toml", "uv.lock", "CHANGELOG.md"}
+          # A portal in a subdirectory keeps its pyproject.toml and uv.lock there.
+          PREFIX = os.environ.get("WORKING_DIRECTORY", ".").strip("./")
+          PREFIX = PREFIX + "/" if PREFIX else ""
+          VERSION_LINE = re.compile(r'^[+-]version = "[^"]*"$')
+
+
+          def is_docs(path):
+              if path.startswith(DOC_DIRS):
+                  return True
+              if "/" not in path or path.startswith(".github/"):
+                  return path.endswith(DOC_SUFFIXES) or path.split("/")[-1] in DOC_NAMES
+              return path.rsplit("/", 1)[-1].upper() in {"README.MD", "README.RST"}
+
+
+          def relative(path):
+              return path[len(PREFIX):] if PREFIX and path.startswith(PREFIX) else path
+
+
+          def parse(text):
+              """Map each changed path to its changed lines and the line before each change."""
+              files, current = {}, None
+              for line in text.splitlines():
+                  if line.startswith("diff --git "):
+                      current = line.rsplit(" b/", 1)[1]
+                      files[current] = {"changed": [], "context": []}
+                  elif current is None or line.startswith(("--- ", "+++ ", "@@", "index ")):
+                      continue
+                  elif line[:1] in "+-":
+                      files[current]["changed"].append(line)
+                  elif line[:1] == " ":
+                      files[current]["context"].append(line[1:])
+              return files
+
+
+          def is_version_bump(info, project_name, is_lock):
+              changed = info["changed"]
+              if len(changed) != 2 or not all(VERSION_LINE.match(c) for c in changed):
+                  return False
+              if changed[0][0] != "-" or changed[1][0] != "+":
+                  return False
+              if is_lock:
+                  # The line above the version is the package's name: it must be this project.
+                  want = re.sub(r"[-_.]+", "-", project_name).lower()
+                  return any(
+                      re.sub(r"[-_.]+", "-", c[len('name = "'):-1]).lower() == want
+                      for c in info["context"]
+                      if c.startswith('name = "') and c.endswith('"')
+                  )
+              return True
+
+
+          def decide(text, project_name):
+              files = parse(text)
+              if not files:
+                  return True, "no changed files could be read"
+              for path, info in files.items():
+                  if is_docs(path):
+                      continue
+                  rel = relative(path)
+                  if rel in RELEASE_FILES or rel.startswith("changelog.d/"):
+                      if rel == "pyproject.toml" and not is_version_bump(info, project_name, False):
+                          return True, f"{path} changed beyond its version line"
+                      if rel == "uv.lock" and not is_version_bump(info, project_name, True):
+                          return True, f"{path} changed beyond the project's own version"
+                      continue
+                  return True, f"{path} is code or configuration"
+              only_docs = all(is_docs(p) for p in files)
+              return False, "only documentation changed" if only_docs else "only a release changed"
+
+
+          def main(diff_path):
+              if os.environ.get("USABLE") != "true":
+                  return True, "no diff to compare, so the tests run"
+              try:
+                  with open(PREFIX + "pyproject.toml", "rb") as f:
+                      name = tomllib.load(f)["project"]["name"]
+              except (OSError, KeyError, tomllib.TOMLDecodeError):
+                  name = ""
+              with open(diff_path, encoding="utf-8", errors="replace") as f:
+                  return decide(f.read(), name)
+
+
+          if __name__ == "__main__":
+              run, reason = main(sys.argv[1])
+              print(f"run-tests={'true' if run else 'false'}")
+              print(reason, file=sys.stderr)
+              with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                  out.write(f"run-tests={'true' if run else 'false'}\n")
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+                  out.write(f"Tests {'run' if run else 'skipped'}: {reason}.\n")
+          PY
+
   platform:
     name: Platform
+    needs: scope
+    if: ${{ needs.scope.outputs.run-tests == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
