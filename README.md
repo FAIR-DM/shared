@@ -168,6 +168,7 @@ is added per run.
     needs: call-tests
     if: ${{ always() && github.event_name == 'push' }}
     permissions:
+      contents: read
       issues: write
     uses: FAIR-DM/shared/.github/workflows/main-status.yml@v0.2.0
     with:
