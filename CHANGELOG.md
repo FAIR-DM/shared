@@ -6,6 +6,8 @@ All notable changes to this repository are recorded here. The format follows
 
 ## [Unreleased]
 
+## [v0.2.0] - 2026-12-21
+
 ### Added
 
 - `main-status.yml` opens one issue, "Tests failing on main", when the tests fail on a push to
