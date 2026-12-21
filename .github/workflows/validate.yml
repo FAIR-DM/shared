@@ -78,3 +78,14 @@ jobs:
 
       - name: Run the tests
         run: uv run --no-project --with pytest --with pyyaml pytest tests/workflows
+
+  report-main:
+    needs: example-tests
+    if: ${{ always() && github.event_name == 'push' }}
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/main-status.yml
+    with:
+      result: ${{ needs.example-tests.result }}
+      ran: ${{ needs.example-tests.outputs.ran }}
