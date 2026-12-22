@@ -43,6 +43,13 @@ Required status checks (exact names): `["Lint Workflows", "example-tests / Tests
 `.github/workflows/validate.yml`. The other workflows are called by portals and report checks
 only there.
 
+## Changelog
+
+Record each change as a file in `changelog.d/`, named `<yyyymmdd>_<hhmmss>_<short-name>.md`, with
+its entries under one heading: `### Added`, `### Changed`, `### Deprecated`, `### Removed`,
+`### Fixed` or `### Security`. Never edit `CHANGELOG.md`: Prepare Shared Release collects the files
+into the version's section and deletes them.
+
 ## Automated contributions
 
 - Commits and pull requests made by automation go out under the repository's bot identity, never

@@ -50,7 +50,8 @@ never `main`, and every workflow is proven on the example portal before it is re
 - A `.pre-commit-config.yaml`, with `pre-commit` in the portal's development dependencies.
 - `pytest`, `pytest-django` and `pytest-cov` in its development dependencies. Browser tests carry
   the `e2e` marker and need `pytest-playwright`.
-- A `CHANGELOG.md` with an `## [Unreleased]` section, for the release workflows.
+- A `CHANGELOG.md` with an `## [Unreleased]` section, for the release workflows. A portal may keep its
+  entries as files in `changelog.d/` (see [Changelog fragments](#changelog-fragments)).
 
 ## The workflows
 
@@ -310,8 +311,15 @@ uvx --from actionlint-py actionlint
 uvx --from check-jsonschema check-jsonschema --builtin-schema vendor.github-workflows .github/workflows/*.yml
 ```
 
-To release this repository, run **Prepare Shared Release** from the Actions tab with a bump and
-merge the pull request it opens. **Tag Shared Release** then creates the tag.
+Record each change to this repository as a file in `changelog.d/`, and never edit `CHANGELOG.md`
+by hand, so two pull requests never conflict on it. Run `uvx scriv create` from the repository
+root, or copy an existing file's name format (`<yyyymmdd>_<hhmmss>_<short-name>.md`). Put the
+entries under one heading (`### Added`, `### Changed`, `### Deprecated`, `### Removed`,
+`### Fixed` or `### Security`) and say what changed for a portal.
+
+To release this repository, run **Prepare Shared Release** from the Actions tab with a bump. It
+collects the files in `changelog.d/` into the version's section of `CHANGELOG.md`, deletes them,
+and opens a pull request. Merge it, and **Tag Shared Release** creates the tag.
 
 ## License
 

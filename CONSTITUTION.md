@@ -39,8 +39,9 @@ is part of every portal's supply chain.
 
 ### Article VI — Documentation
 Every reusable workflow, its inputs and secrets, the checks it reports and what it requires of a
-portal are documented in the README, and recorded in `CHANGELOG.md`, in the same pull request that
-changes them. Comments in workflow files say why, not what, following
+portal are documented in the README, and recorded as a file in `changelog.d/`, in the same pull
+request that changes them. `CHANGELOG.md` is never edited by hand. Comments in workflow files say
+why, not what, following
 [`docs/contributing/standards/code-documentation.md`](docs/contributing/standards/code-documentation.md).
 The README follows [`docs/contributing/standards/documentation.md`](docs/contributing/standards/documentation.md)
 where it applies to a single-page README.
@@ -91,8 +92,8 @@ other standards for the example portal's few Django files.
 Read at plan and review. Applies to every change.
 - `Lint Workflows` passes: actionlint and the workflow schema are clean.
 - Every reusable workflow passes on the example portal.
-- A change to the interface (Article X) updates the README and `CHANGELOG.md` in the same pull
-  request, and the README's caller examples still work as written.
+- A change to the interface (Article X) updates the README and adds a `changelog.d/` file in the same
+  pull request, and the README's caller examples still work as written.
 - The `Platform` job is identical in every workflow that has one.
 
 ## Non-negotiables
