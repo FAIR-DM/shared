@@ -316,6 +316,59 @@ def test_hand_written_entries_alongside_fragments_are_refused(tmp_path):
     assert result.returncode != 0
 
 
+ROOT = WORKFLOWS.parents[1]
+
+
+def shared_release_repo(tmp_path: Path, changelog: str, fragments: dict[str, str]) -> Path:
+    """A copy of this repository's release settings with the given changelog and fragments."""
+    repo = tmp_path / "repo"
+    (repo / "changelog.d").mkdir(parents=True)
+    shutil.copy(ROOT / "changelog.d" / "scriv.ini", repo / "changelog.d" / "scriv.ini")
+    (repo / "CHANGELOG.md").write_text(changelog)
+    for name, body in fragments.items():
+        (repo / "changelog.d" / name).write_text(body)
+    return repo
+
+
+def run_shared_release(repo: Path) -> subprocess.CompletedProcess:
+    script = step_run("prepare-shared-release.yml", name="Open the CHANGELOG section")
+    return subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=repo, capture_output=True, text=True,
+                          env={**os.environ, "VERSION": "0.3.0"})
+
+
+@pytest.mark.skipif(shutil.which("uvx") is None, reason="needs uvx to fetch scriv")
+def test_shared_release_collects_its_own_fragments(tmp_path):
+    repo = shared_release_repo(
+        tmp_path,
+        "# Changelog\n\n## [Unreleased]\n\n<!-- scriv-insert-here -->\n\n## [v0.2.0] - 2026-12-21\n\n### Added\n\n- old\n",
+        {"20261221_120000_a.md": "### Fixed\n\n- A fix.\n", "20261222_170000_b.md": "### Added\n\n- A feature.\n"},
+    )
+    result = run_shared_release(repo)
+    assert result.returncode == 0, result.stderr
+    text = (repo / "CHANGELOG.md").read_text()
+    assert re.search(r"## \[Unreleased\]\n\n<!-- scriv-insert-here -->\n\n## \[v0\.3\.0\] - \d{4}-\d\d-\d\d\n\n### Added\n\n- A feature\.\n\n### Fixed\n\n- A fix\.\n\n## \[v0\.2\.0\]", text), text
+    assert sorted(p.name for p in (repo / "changelog.d").iterdir()) == ["scriv.ini"]
+    # Tag Shared Release reads the newest version heading, which must be the one just written.
+    expression = re.search(r"version=\"\$\((grep -m1 .*?)\s*\|\| true\)\"", step_run("tag-shared-release.yml", name="Create the tag and release if missing")).group(1)
+    version = subprocess.run(["bash", "-c", expression], cwd=repo, capture_output=True, text=True).stdout.strip()
+    assert version == "v0.3.0", version
+
+
+def test_shared_release_with_no_fragments_is_refused(tmp_path):
+    repo = shared_release_repo(tmp_path, "## [Unreleased]\n\n<!-- scriv-insert-here -->\n", {})
+    assert run_shared_release(repo).returncode != 0
+
+
+def test_shared_release_refuses_hand_written_entries_beside_fragments(tmp_path):
+    repo = shared_release_repo(tmp_path, "## [Unreleased]\n\n- written by hand\n", {"a.md": "### Fixed\n\n- A fix.\n"})
+    assert run_shared_release(repo).returncode != 0
+
+
+def test_the_repository_changelog_is_ready_for_fragments():
+    text = (ROOT / "CHANGELOG.md").read_text()
+    assert re.search(r"## \[Unreleased\]\n\n<!-- scriv-insert-here -->\n\n## \[v", text)
+
+
 # --- portals in a subdirectory, and the second copy of the scope script -------------------------
 
 

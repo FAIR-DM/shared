@@ -6,10 +6,7 @@ All notable changes to this repository are recorded here. The format follows
 
 ## [Unreleased]
 
-### Fixed
-
-- The documented `main-status.yml` caller now grants `contents: read` as well as `issues: write`.
-  With only `issues: write`, GitHub fails the caller's whole workflow at startup.
+<!-- scriv-insert-here -->
 
 ## [v0.2.0] - 2026-12-21
 

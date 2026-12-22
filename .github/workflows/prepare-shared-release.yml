@@ -1,9 +1,9 @@
 name: Prepare Shared Release
 
 # Releases this repository, not a portal. Run it from the Actions tab with a bump. It works out
-# the next version from the v<version> tags and opens a pull request that turns CHANGELOG.md's
-# Unreleased section into that version's. Merging the pull request is the release decision:
-# Tag Shared Release then creates the tag portals pin.
+# the next version from the v<version> tags and opens a pull request that collects the changelog
+# fragments in changelog.d/ into that version's section of CHANGELOG.md. Merging the pull request
+# is the release decision: Tag Shared Release then creates the tag portals pin.
 #
 # RELEASE_TOKEN opens the pull request: one opened with GITHUB_TOKEN runs no checks, so it could
 # never merge.
@@ -51,22 +51,49 @@ jobs:
             echo "::error::Branch release/v$version already exists. Merge or close its pull request first."
             exit 1
           fi
-          if ! grep -q '^## \[Unreleased\]' CHANGELOG.md; then
-            echo "::error::CHANGELOG.md has no '## [Unreleased]' section to release."
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.0
+
+      # The fragments in changelog.d/ are collected with scriv into a section for this version
+      # under `## [Unreleased]`, and deleted. Prepare Release does the same for a portal.
+      - name: Open the CHANGELOG section
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          fragments="$(find changelog.d -maxdepth 1 -type f -name '*.md' ! -iname 'README*' -print 2>/dev/null || true)"
+          if [ -z "$fragments" ]; then
+            echo "::error::changelog.d has no fragments, so there is nothing to release."
             exit 1
           fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ ! -f CHANGELOG.md ] || ! grep -q '^## \[Unreleased\]' CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## [Unreleased]' heading to collect the fragments under."
+            exit 1
+          fi
+          # Fragments and hand-written entries under Unreleased would be sorted into two
+          # sections for one version. Refuse rather than guess.
+          written="$(awk '/^## \[Unreleased\]/{f=1; next} /^## /{f=0} f && NF && !/scriv-insert-here/' CHANGELOG.md)"
+          if [ -n "$written" ]; then
+            echo "::error::CHANGELOG.md has entries under '## [Unreleased]' as well as fragments in changelog.d. Move them into fragments."
+            exit 1
+          fi
+          if ! grep -q 'scriv-insert-here' CHANGELOG.md; then
+            sed -i 's/^## \[Unreleased\]$/## [Unreleased]\n\n<!-- scriv-insert-here -->/' CHANGELOG.md
+          fi
+          uvx --from "scriv[toml]==1.8.2" scriv collect --version "$VERSION"
+          echo "CHANGELOG.md: collected the fragments into v$VERSION"
 
       - name: Open the release pull request
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          sed -i "s/^## \[Unreleased\]/## [Unreleased]\n\n## [v${VERSION}] - $(date -u +%Y-%m-%d)/" CHANGELOG.md
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "release/v$VERSION"
-          git commit -am "chore: release v$VERSION"
+          git add -A CHANGELOG.md changelog.d
+          git commit -m "chore: release v$VERSION"
           git push -u origin "release/v$VERSION"
           gh pr create \
             --title "chore: release v$VERSION" \
