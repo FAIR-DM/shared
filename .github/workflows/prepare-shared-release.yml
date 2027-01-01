@@ -54,7 +54,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.3.0
+        uses: astral-sh/setup-uv@v10.4.2
 
       # The fragments in changelog.d/ are collected with scriv into a section for this version
       # under `## [Unreleased]`, and deleted. Prepare Release does the same for a portal.
